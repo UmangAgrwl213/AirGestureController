@@ -2,6 +2,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 
+
 class HandDetector:
     def __init__(self, mode=False, max_hands=2, detection_con=0.7, track_con=0.7):
         try:
@@ -9,7 +10,7 @@ class HandDetector:
             self.mp_draw = mp.solutions.drawing_utils
         except AttributeError:
             raise ImportError(
-                "mediapipe.solutions not found. This project requires Python 3.10/3.12."
+                "mediapipe.solutions not found. This project requires Python 3.10 or 3.11."
             )
             
         self.hands = self.mp_hands.Hands(static_image_mode=mode, 
@@ -19,10 +20,18 @@ class HandDetector:
 
     def update_config(self, detection_con=0.7, track_con=0.7):
         """Re-initializes MediaPipe Hands if confidence settings change."""
-        self.hands = self.mp_hands.Hands(static_image_mode=False, 
-                                        max_num_hands=2, 
-                                        min_detection_confidence=detection_con, 
-                                        min_tracking_confidence=track_con)
+        hands = self.mp_hands.Hands(
+            static_image_mode=False,
+            max_num_hands=2,
+            min_detection_confidence=detection_con,
+            min_tracking_confidence=track_con,
+        )
+        previous_hands = self.hands
+        self.hands = hands
+        previous_hands.close()
+
+    def close(self):
+        self.hands.close()
 
     def find_hands(self, img, draw=True):
         img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
@@ -88,11 +97,39 @@ class HandDetector:
 
         return fingers
 
-    def get_signature_shape(self, fingers, is_pinching=False):
+    def get_pinch_shape(self, lm_list):
+        if not lm_list:
+            return None
+
+        hand_scale = np.hypot(
+            lm_list[9][3] - lm_list[0][3],
+            lm_list[9][4] - lm_list[0][4],
+        )
+        if hand_scale <= 0:
+            return None
+
+        thumb_x, thumb_y = lm_list[4][3], lm_list[4][4]
+        pinch_distances = {
+            "pinch_index": np.hypot(
+                lm_list[8][3] - thumb_x, lm_list[8][4] - thumb_y
+            ),
+            "pinch_middle": np.hypot(
+                lm_list[12][3] - thumb_x, lm_list[12][4] - thumb_y
+            ),
+            "pinch_ring": np.hypot(
+                lm_list[16][3] - thumb_x, lm_list[16][4] - thumb_y
+            ),
+            "pinch_pinky": np.hypot(
+                lm_list[20][3] - thumb_x, lm_list[20][4] - thumb_y
+            ),
+        }
+        pinch_shape, distance = min(pinch_distances.items(), key=lambda item: item[1])
+        return pinch_shape if distance < hand_scale * 0.15 else None
+
+    def get_signature_shape(self, fingers, pinch_shape=None):
         """Matches finger array to a distinct named shape."""
-        if is_pinching:
-            if fingers[2:] == [0, 0, 0]: return "ok_sign" # Index-Thumb pinch
-            if fingers[1] == 0 and fingers[2] == 1: return "pinch_middle" # Middle-Thumb pinch
+        if pinch_shape:
+            return "pinch_index" if pinch_shape is True else pinch_shape
         
         if fingers == [1, 0, 0, 0, 0]: return "thumb_up"
         if fingers == [1, 1, 0, 0, 0]: return "l_shape"

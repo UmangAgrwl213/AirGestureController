@@ -1,7 +1,6 @@
 import cv2
 import math
 import sys
-import numpy as np
 from modules.hand_tracking import HandDetector
 from modules.controller import SystemController
 
@@ -47,13 +46,8 @@ def main(cam_id=1):
                     controller.move_mouse(lm_list[8][1], lm_list[8][2])
                 
                 # 5. Gesture Processing (Macros)
-                # Determine if pinching for shape signature
-                x0, y0 = lm_list[0][3], lm_list[0][4]
-                x9, y9 = lm_list[9][3], lm_list[9][4]
-                hand_scale = np.hypot(x9 - x0, y9 - y0)
-                is_pinching = np.hypot(lm_list[8][3] - lm_list[4][3], lm_list[8][4] - lm_list[4][4]) < (hand_scale * 0.15)
-                
-                current_shape = detector.get_signature_shape(fingers, is_pinching)
+                pinch_shape = detector.get_pinch_shape(lm_list)
+                current_shape = detector.get_signature_shape(fingers, pinch_shape)
                 gesture = controller.process_gestures(lm_list, fingers, handedness, current_shape)
                 
                 # 6. Visual Feedback
@@ -77,6 +71,8 @@ def main(cam_id=1):
                 if controller.states["fist"]["active"]:
                      cv2.putText(img, "FIST DETECTED", (w_cam // 2 - 100, h_cam // 2), 
                                  cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 3)
+            else:
+                controller.process_gestures([], [])
 
             # 7. Display the feed
             cv2.imshow("Air Gesture Macro Controller", img)
@@ -85,6 +81,8 @@ def main(cam_id=1):
                 break
 
     finally:
+        controller.release_drag()
+        detector.close()
         if cap.isOpened():
             cap.release()
         cv2.destroyAllWindows()
