@@ -15,7 +15,7 @@ The project aims to provide a touchless interface by translating hand movements 
 
 ### Architecture
 - **Entry Points**: 
-    - `run.py`: Recommended entry point. Handles environment checks and launches the UI.
+    - `launcher.py`: Recommended entry point. Checks MediaPipe compatibility and launches the selected interface.
     - `ui.py`: The "AirGesture Terminal" dashboard for configuration and control.
     - `main.py`: The core hand tracking and system control loop.
 - **Modules**:
@@ -25,8 +25,8 @@ The project aims to provide a touchless interface by translating hand movements 
 ## Building and Running
 
 ### Prerequisites
-- **Python**: 3.10 or 3.12 (Recommended). 
-  - *Note*: MediaPipe's legacy `solutions` API (used in this project) currently has compatibility issues with Python 3.13 on some systems.
+- **Python**: 3.10 or 3.11 (Recommended).
+  - *Note*: This project pins MediaPipe 0.10.9 and uses its legacy `solutions` API.
 - Webcam
 
 ### Setup (Recommended via `uv`)
@@ -40,13 +40,19 @@ The project aims to provide a touchless interface by translating hand movements 
 ### Execution
 Launch the full dashboard:
 ```powershell
-python run.py
+python launcher.py
 ```
 
 To bypass the launcher (if in a compatible environment):
 ```powershell
 python ui.py
 ```
+
+The Docker build installs the fully pinned dependency set from
+`requirements-docker.lock`. Update that lock when changing dependencies.
+The base image is pinned by digest. When the system package layer is rebuilt,
+`apt` uses the current Debian Bookworm repositories so it can pick up security
+updates. System package versions can therefore vary between builds.
 
 ## Standalone Desktop Application
 
@@ -58,10 +64,11 @@ To rebuild the executable:
 2. Run the build command: `pyinstaller AirGestureController.spec`
 
 ### Using the App
-The built application is located in `dist/AirGestureController/`.
-- **AirGestureController.exe**: Launches the main gesture control system.
-- **Settings.bat**: Launches the configuration GUI to remap gestures and macros.
-- **config.json**: You can edit this file directly or use the Settings GUI.
+Run `AirGestureController.exe` from `dist/AirGestureController/` to open the
+desktop dashboard. Configure the desktop Google OAuth environment variables
+described in `DESIGN.md` before launching. The dashboard reads and saves
+`config.json` in the working directory, so launch it from a writable directory
+and place any existing configuration there.
 
 ## Development Conventions
 
