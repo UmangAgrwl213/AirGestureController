@@ -1,13 +1,17 @@
 import customtkinter as ctk
 import json
 import os
+import queue
 import sys
 import cv2
-import time
-import numpy as np
-from PIL import Image, ImageTk, ImageDraw, ImageFilter
+import threading
+from datetime import datetime
+from PIL import Image
 from tkinter import messagebox
+from modules.config_io import write_json_atomic
 from modules.engine import GestureEngine
+from modules.google_auth import GoogleAuthenticationError, authenticate_google_user
+from modules.simulation import GestureSimulation
 
 # --- HIGH-FIDELITY DESIGN TOKENS (The "A" Tier) ---
 COLORS = {
@@ -20,6 +24,7 @@ COLORS = {
     "accent_glow": "#4C6B5F",      # Deep accent glow
     "text_h1": "#FFFFFF",
     "text_body": "#9BA3AF",
+    "text_muted": "#6B7280",
     "border_subtle": "#21262D",
     "status_active": "#52B788",
     "status_error": "#E63946"
@@ -54,6 +59,8 @@ class DashboardPage(ctk.CTkFrame):
     def __init__(self, parent, controller):
         super().__init__(parent, fg_color="transparent")
         self.controller = controller
+        self.pending_logs = []
+        self.typing_log = False
         self.setup_ui()
 
     def setup_ui(self):
@@ -68,15 +75,15 @@ class DashboardPage(ctk.CTkFrame):
         self.container.grid_rowconfigure(1, weight=1)
 
         # 1. Main View (Sensor Analytics)
-        self.monitor_card = GlassCard(self.container, title="Sensor Stream Matrix")
+        self.monitor_card = GlassCard(self.container, title="Sensor Stream")
         self.monitor_card.grid(row=0, column=0, sticky="nsew", padx=(0, P_MD), pady=(0, P_MD))
         
-        self.cam_label = ctk.CTkLabel(self.monitor_card, text="AWAITING SYSTEM INITIALIZATION...", 
+        self.cam_label = ctk.CTkLabel(self.monitor_card, text="SIGN IN TO START THE ENGINE",
                                        font=("Consolas", 14), text_color=COLORS["text_body"])
         self.cam_label.pack(expand=True, fill="both", padx=P_MD, pady=P_MD)
 
         # 2. Control Module
-        self.ctrl_card = GlassCard(self.container, title="Neural Engine Link")
+        self.ctrl_card = GlassCard(self.container, title="Engine Controls")
         self.ctrl_card.grid(row=0, column=1, sticky="nsew", pady=(0, P_MD))
 
         # Status readout
@@ -86,18 +93,58 @@ class DashboardPage(ctk.CTkFrame):
         self.status_dot = ctk.CTkLabel(self.status_frame, text="●", text_color=COLORS["status_error"], font=("Consolas", 20))
         self.status_dot.pack(side="left", padx=(12, 8), pady=12)
         
-        self.status_text = ctk.CTkLabel(self.status_frame, text="LINK_OFFLINE", 
+        self.status_text = ctk.CTkLabel(self.status_frame, text="GOOGLE_AUTH_REQUIRED",
                                          font=("Consolas", 12, "bold"), text_color=COLORS["text_h1"])
         self.status_text.pack(side="left", pady=12)
 
-        self.launch_btn = ctk.CTkButton(self.ctrl_card, text="CONNECT BIO-LINK", 
+        self.engine_mode_var = ctk.StringVar(value="SIMULATION")
+        self.engine_mode_menu = ctk.CTkComboBox(
+            self.ctrl_card,
+            values=["SIMULATION", "LIVE CAMERA"],
+            variable=self.engine_mode_var,
+            command=self.controller.update_engine_mode,
+            state="disabled",
+            font=("Consolas", 11),
+            fg_color=COLORS["sidebar"],
+            border_color=COLORS["border_subtle"],
+        )
+        self.engine_mode_menu.pack(fill="x", padx=P_MD, pady=(0, P_SM))
+
+        self.launch_btn = ctk.CTkButton(self.ctrl_card, text="START SIMULATION",
                                         command=self.controller.toggle_engine, 
+                                        state="disabled",
                                         height=60, corner_radius=RADIUS, 
                                         fg_color=COLORS["accent_primary"],
                                         text_color=COLORS["sidebar"],
                                         hover_color=COLORS["accent_glow"],
                                         font=("Consolas", 14, "bold"))
         self.launch_btn.pack(fill="x", padx=P_MD, pady=P_MD)
+
+        self.sim_gesture_var = ctk.StringVar(value="open_palm")
+        self.sim_gesture_menu = ctk.CTkComboBox(
+            self.ctrl_card,
+            values=list(GestureSimulation.gestures),
+            variable=self.sim_gesture_var,
+            state="disabled",
+            font=("Consolas", 11),
+            fg_color=COLORS["sidebar"],
+            border_color=COLORS["border_subtle"],
+        )
+        self.sim_gesture_menu.pack(fill="x", padx=P_MD, pady=(0, P_SM))
+        self.simulate_btn = ctk.CTkButton(
+            self.ctrl_card,
+            text="EMULATE GESTURE",
+            command=self.controller.simulate_gesture,
+            state="disabled",
+            height=36,
+            fg_color="transparent",
+            border_width=1,
+            border_color=COLORS["accent_secondary"],
+            text_color=COLORS["accent_secondary"],
+            hover_color=COLORS["surface_glass"],
+            font=("Consolas", 11, "bold"),
+        )
+        self.simulate_btn.pack(fill="x", padx=P_MD, pady=(0, P_MD))
 
         # 3. Log Module (The Bottom "Drawer")
         self.log_card = GlassCard(self.container, title="Real-Time Analytics")
@@ -110,25 +157,34 @@ class DashboardPage(ctk.CTkFrame):
         self.log_text.configure(state="disabled")
 
     def log(self, message):
-        def type_text(msg, idx=0):
-            if idx < len(msg):
-                self.log_text.configure(state="normal")
-                self.log_text.insert("end", msg[idx])
-                self.log_text.see("end")
-                self.log_text.configure(state="disabled")
-                self.after(5, lambda: type_text(msg, idx + 1))
-        type_text(f">> {message}\n")
+        self.pending_logs.append(f">> {message}\n")
+        if not self.typing_log:
+            self.typing_log = True
+            self._type_next_log()
+
+    def _type_next_log(self, character_index=0):
+        if not self.pending_logs:
+            self.typing_log = False
+            return
+
+        message = self.pending_logs[0]
+        if character_index >= len(message):
+            self.pending_logs.pop(0)
+            self.after(0, self._type_next_log)
+            return
+
+        self.log_text.configure(state="normal")
+        self.log_text.insert("end", message[character_index])
+        self.log_text.see("end")
+        self.log_text.configure(state="disabled")
+        self.after(5, lambda: self._type_next_log(character_index + 1))
 
 class GesturesPage(ctk.CTkFrame):
     def __init__(self, parent, controller):
         super().__init__(parent, fg_color="transparent")
         self.controller = controller
         
-        base_gestures = [
-            "pinch_index", "pinch_middle", "pinch_ring", "pinch_pinky", 
-            "fist", "victory", "open_palm", "swipe_left", "swipe_right", 
-            "swipe_up", "swipe_down", "poke_forward", "pull_back"
-        ]
+        base_gestures = GestureSimulation.gestures
         self.gestures = []
         for g in base_gestures:
             self.gestures.append(f"{g}_right")
@@ -160,18 +216,21 @@ class GesturesPage(ctk.CTkFrame):
             ctk.CTkLabel(row, text=f"{i:02d}", font=("Consolas", 10), text_color=COLORS["text_muted"]).grid(row=0, column=0, padx=10)
             ctk.CTkLabel(row, text=name, font=("Consolas", 11, "bold"), width=180, anchor="w", text_color=COLORS["text_h1"]).grid(row=0, column=1, padx=5)
 
-            config = self.controller.mappings.get(gesture, {"action": "click", "button": "left"})
-            action_var = ctk.StringVar(value=config.get("action", "click"))
+            config = self.controller.mappings.get(gesture, {"action": "press", "key": "space"})
+            action_var = ctk.StringVar(value=config.get("action", "press"))
             cb = ctk.CTkComboBox(row, values=["click", "hotkey", "press", "scroll", "drag"], variable=action_var, 
                                  width=100, font=("Consolas", 11), fg_color=COLORS["sidebar"], border_color=COLORS["border_subtle"],
-                                 command=lambda _: self.controller.save_mappings())
+                                 command=lambda action, g=gesture: self.controller.update_mapping_action(g, action))
             cb.grid(row=0, column=2, padx=2, sticky="w")
 
             val_var = ctk.StringVar(value=self.get_config_val(config))
             ent = ctk.CTkEntry(row, textvariable=val_var, width=140, font=("Consolas", 11),
                                fg_color=COLORS["sidebar"], border_color=COLORS["border_subtle"])
             ent.grid(row=0, column=3, padx=5)
-            val_var.trace_add("write", lambda *args, g=gesture: self.controller.update_mapping_val(g, val_var.get()))
+            val_var.trace_add(
+                "write",
+                lambda *args, g=gesture, var=val_var: self.controller.update_mapping_val(g, var.get()),
+            )
 
             rec_btn = ctk.CTkButton(row, text="CAPTURE", width=60, height=28, font=("Consolas", 10, "bold"), 
                                      fg_color="transparent", border_width=1, border_color=COLORS["accent_secondary"],
@@ -179,13 +238,49 @@ class GesturesPage(ctk.CTkFrame):
                                      command=lambda g=gesture: self.start_recording(g))
             rec_btn.grid(row=0, column=4, padx=5)
 
-            self.ui_elements[gesture] = {"action": action_var, "value": val_var, "rec_btn": rec_btn}
+            enabled_var = ctk.BooleanVar(value=gesture in self.controller.mappings)
+            enabled_switch = ctk.CTkSwitch(
+                row,
+                text="ACTIVE",
+                variable=enabled_var,
+                width=76,
+                font=("Consolas", 9, "bold"),
+                progress_color=COLORS["accent_primary"],
+                command=lambda g=gesture: self.toggle_mapping(g),
+            )
+            enabled_switch.grid(row=0, column=5, padx=(5, 10))
+
+            self.ui_elements[gesture] = {
+                "action": action_var,
+                "value": val_var,
+                "action_widget": cb,
+                "value_widget": ent,
+                "rec_btn": rec_btn,
+                "enabled": enabled_var,
+            }
+            self.set_mapping_controls(gesture, enabled_var.get())
+
+    def set_mapping_controls(self, gesture, enabled):
+        state = "normal" if enabled else "disabled"
+        elements = self.ui_elements[gesture]
+        elements["action_widget"].configure(state=state)
+        elements["value_widget"].configure(state=state)
+        elements["rec_btn"].configure(state=state)
+
+    def toggle_mapping(self, gesture):
+        enabled = self.ui_elements[gesture]["enabled"].get()
+        self.set_mapping_controls(gesture, enabled)
+        self.controller.set_mapping_enabled(gesture, enabled)
 
     def get_config_val(self, config):
         a = config.get("action")
-        if a == "click": return config.get("button", "left")
-        if a == "hotkey": return ",".join(config.get("keys", []))
-        return config.get("key", "")
+        if a in {"click", "drag"}:
+            return str(config.get("button", "left"))
+        if a == "hotkey":
+            return ",".join(config.get("keys", []))
+        if a == "scroll":
+            return str(config.get("amount", 100))
+        return str(config.get("key", ""))
 
     def start_recording(self, gesture):
         if hasattr(self, 'recording_for') and self.recording_for:
@@ -259,6 +354,12 @@ class MainWindow(ctk.CTk):
         
         self.config_path = "config.json"
         self.engine = None
+        self._preview_image = None
+        self.engine_starting = False
+        self.authenticated_user = None
+        self.auth_results = queue.Queue()
+        self.engine_log_queue = queue.Queue()
+        self.auth_dialog = None
         self.load_settings()
         self.setup_sidebar()
         
@@ -276,6 +377,7 @@ class MainWindow(ctk.CTk):
         self.bind("<Key>", self.on_key_press)
         self.update_frame()
         self.protocol("WM_DELETE_WINDOW", self.on_closing)
+        self.after(100, self.show_google_auth_dialog)
 
     def setup_sidebar(self):
         self.sidebar = ctk.CTkFrame(self, width=240, corner_radius=0, fg_color=COLORS["sidebar"])
@@ -298,6 +400,193 @@ class MainWindow(ctk.CTk):
             btn.pack(fill="x", padx=12, pady=1)
             self.nav_btns[page] = btn
 
+        self.account_panel = ctk.CTkFrame(self.sidebar, fg_color=COLORS["surface"], corner_radius=RADIUS)
+        self.account_panel.pack(side="bottom", fill="x", padx=12, pady=P_MD)
+        self.account_status = ctk.CTkLabel(
+            self.account_panel,
+            text="GOOGLE SIGN-IN REQUIRED",
+            font=("Consolas", 10, "bold"),
+            text_color=COLORS["text_body"],
+            wraplength=200,
+        )
+        self.account_status.pack(fill="x", padx=P_MD, pady=(P_MD, P_SM))
+        self.signout_btn = ctk.CTkButton(
+            self.account_panel,
+            text="SIGN OUT",
+            command=self.sign_out,
+            state="disabled",
+            height=32,
+            fg_color="transparent",
+            border_width=1,
+            border_color=COLORS["border_subtle"],
+            text_color=COLORS["text_body"],
+            hover_color=COLORS["surface_glass"],
+            font=("Consolas", 10, "bold"),
+        )
+        self.signout_btn.pack(fill="x", padx=P_MD, pady=(0, P_MD))
+
+    def show_google_auth_dialog(self):
+        if self.authenticated_user:
+            return
+        if self.auth_dialog is not None and self.auth_dialog.winfo_exists():
+            return
+
+        self.auth_dialog = ctk.CTkToplevel(self)
+        self.auth_dialog.title("Google sign-in")
+        self.auth_dialog.geometry("420x230")
+        self.auth_dialog.resizable(False, False)
+        self.auth_dialog.transient(self)
+        self.auth_dialog.protocol("WM_DELETE_WINDOW", self.on_closing)
+        self.auth_dialog.grab_set()
+
+        ctk.CTkLabel(
+            self.auth_dialog,
+            text="AIR_GESTURE ACCESS",
+            font=("Consolas", 20, "bold"),
+            text_color=COLORS["accent_primary"],
+        ).pack(pady=(P_LG, P_SM))
+        ctk.CTkLabel(
+            self.auth_dialog,
+            text="Continue with your allowed Google account.",
+            font=("Consolas", 11),
+            text_color=COLORS["text_body"],
+        ).pack(pady=P_SM)
+        self.auth_status = ctk.CTkLabel(
+            self.auth_dialog,
+            text="Google sign-in opens in your browser.",
+            font=("Consolas", 10),
+            text_color=COLORS["text_body"],
+            wraplength=360,
+        )
+        self.auth_status.pack(padx=P_MD, pady=P_SM)
+        self.auth_button = ctk.CTkButton(
+            self.auth_dialog,
+            text="SIGN IN WITH GOOGLE",
+            command=self.start_google_sign_in,
+            height=42,
+            fg_color=COLORS["accent_primary"],
+            text_color=COLORS["sidebar"],
+            hover_color=COLORS["accent_glow"],
+            font=("Consolas", 12, "bold"),
+        )
+        self.auth_button.pack(fill="x", padx=P_LG, pady=(P_SM, P_LG))
+        self.auth_dialog.after(50, self.auth_button.focus_set)
+
+    def start_google_sign_in(self):
+        self.auth_button.configure(state="disabled", text="WAITING FOR GOOGLE...")
+        self.auth_status.configure(
+            text="Complete sign-in in the browser. The desktop app will resume automatically.",
+            text_color=COLORS["text_body"],
+        )
+        threading.Thread(target=self._authenticate_google, daemon=True).start()
+        self.after(100, self.poll_google_sign_in)
+
+    def _queue_auth_status(self, message):
+        self.auth_results.put(("status", message))
+        self._write_auth_log(message)
+
+    @staticmethod
+    def _write_auth_log(message):
+        try:
+            with open("airgesture-auth.log", "a", encoding="utf-8") as log_file:
+                timestamp = datetime.now().isoformat(timespec="seconds")
+                log_file.write(f"{timestamp} {message}\n")
+        except OSError:
+            pass
+
+    def _authenticate_google(self):
+        try:
+            result = authenticate_google_user(
+                status_callback=self._queue_auth_status
+            )
+        except GoogleAuthenticationError as error:
+            self.auth_results.put(("error", str(error)))
+        else:
+            self.auth_results.put(("success", result))
+
+    def poll_google_sign_in(self):
+        try:
+            result_type, result = self.auth_results.get_nowait()
+        except queue.Empty:
+            if self.auth_dialog.winfo_exists():
+                self.after(100, self.poll_google_sign_in)
+            return
+
+        if result_type == "status":
+            self.auth_status.configure(text=result, text_color=COLORS["text_body"])
+            self.after(100, self.poll_google_sign_in)
+            return
+
+        if result_type == "error":
+            self._write_auth_log(f"ERROR: {result}")
+            self.auth_status.configure(text=result, text_color=COLORS["status_error"])
+            self.auth_button.configure(state="normal", text="SIGN IN WITH GOOGLE")
+            return
+
+        self.authenticated_user = result
+        self.account_status.configure(text=f"SIGNED IN: {result['email']}")
+        self.signout_btn.configure(state="normal")
+        self.auth_dialog.grab_release()
+        self.auth_dialog.destroy()
+        self.auth_dialog = None
+        self.pages["DashboardPage"].log(f"GOOGLE_AUTHENTICATED: {result['email']}")
+        self._set_engine_ui(False)
+
+    def sign_out(self):
+        if self.engine:
+            self.engine.stop()
+            self.engine = None
+        self.engine_starting = False
+        self.authenticated_user = None
+        self.account_status.configure(text="GOOGLE SIGN-IN REQUIRED")
+        self.signout_btn.configure(state="disabled")
+        self._set_engine_ui(False)
+        self.show_google_auth_dialog()
+
+    def _set_engine_ui(self, active):
+        dash = self.pages["DashboardPage"]
+        simulation_mode = dash.engine_mode_var.get() == "SIMULATION"
+        authenticated = self.authenticated_user is not None
+        dash.launch_btn.configure(
+            text="STOP ENGINE" if active else "START SIMULATION" if simulation_mode else "CONNECT CAMERA",
+            state="normal" if authenticated else "disabled",
+            fg_color="#2A1A1A" if active else COLORS["accent_primary"],
+            text_color=COLORS["accent_secondary"] if active else COLORS["sidebar"],
+            border_color=COLORS["accent_secondary"] if active else COLORS["accent_primary"],
+        )
+        dash.engine_mode_menu.configure(
+            state="disabled" if active or not authenticated else "normal"
+        )
+        dash.sim_gesture_menu.configure(
+            state="normal" if active and simulation_mode else "disabled"
+        )
+        dash.simulate_btn.configure(
+            state="normal" if active and simulation_mode else "disabled"
+        )
+        if not active:
+            dash.status_dot.configure(text_color=COLORS["status_error"])
+            dash.status_text.configure(
+                text="ENGINE_OFFLINE" if authenticated else "GOOGLE_AUTH_REQUIRED"
+            )
+            dash.cam_label.configure(
+                image="",
+                text="ENGINE STOPPED" if authenticated else "SIGN IN TO START THE ENGINE",
+            )
+
+    def update_engine_mode(self, mode):
+        dash = self.pages["DashboardPage"]
+        dash.launch_btn.configure(
+            text="START SIMULATION" if mode == "SIMULATION" else "CONNECT CAMERA"
+        )
+        dash.monitor_card.title_label.configure(
+            text="SIMULATED SENSOR STREAM" if mode == "SIMULATION" else "LIVE CAMERA STREAM"
+        )
+        if not self.engine:
+            dash.cam_label.configure(
+                image="",
+                text="START SIMULATION" if mode == "SIMULATION" else "CONNECT A CAMERA",
+            )
+
     def show_page(self, page_name):
         for page in self.pages.values(): page.place_forget()
         self.pages[page_name].place(relx=0, rely=0, relwidth=1, relheight=1)
@@ -314,11 +603,29 @@ class MainWindow(ctk.CTk):
                     data = json.load(f)
                     self.current_settings.update(data.get("settings", {}))
                     self.mappings = data.get("mappings", {})
-            except: self.mappings = {}
+            except (OSError, json.JSONDecodeError, AttributeError, TypeError) as error:
+                messagebox.showerror("CONFIG_LOAD_ERROR", str(error))
+                self.mappings = {}
         else: self.mappings = {}
 
+    def _queue_engine_log(self, message):
+        self.engine_log_queue.put(message)
+
     def update_frame(self):
+        while True:
+            try:
+                message = self.engine_log_queue.get_nowait()
+            except queue.Empty:
+                break
+            self.pages["DashboardPage"].log(message)
+
         if self.engine and self.engine.running:
+            if self.engine_starting:
+                self.engine_starting = False
+                dash = self.pages["DashboardPage"]
+                dash.status_dot.configure(text_color=COLORS["status_active"])
+                dash.status_text.configure(text="LIVE_CAMERA_ACTIVE")
+                self._set_engine_ui(True)
             frame = self.engine.get_frame()
             if frame is not None:
                 lbl = self.pages["DashboardPage"].cam_label
@@ -327,30 +634,68 @@ class MainWindow(ctk.CTk):
                     frame = cv2.resize(frame, (w, h))
                     img_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                     pil_img = Image.fromarray(img_rgb)
-                    ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(w, h))
-                    lbl.configure(image=ctk_img, text="")
+                    if self._preview_image is None:
+                        self._preview_image = ctk.CTkImage(
+                            light_image=pil_img,
+                            size=(w, h),
+                        )
+                        lbl.configure(image=self._preview_image, text="")
+                    else:
+                        self._preview_image.configure(
+                            light_image=pil_img,
+                            size=(w, h),
+                        )
+        elif isinstance(self.engine, GestureEngine) and not self.engine.is_alive():
+            self.engine = None
+            self.engine_starting = False
+            self._set_engine_ui(False)
         self.after(15, self.update_frame)
 
     def toggle_engine(self):
         dash = self.pages["DashboardPage"]
-        if self.engine is None or not self.engine.running:
-            try:
-                self.engine = GestureEngine(camera_id=int(self.current_settings["camera_id"]), 
-                                            smoothing=self.current_settings["smoothing"], 
-                                            callback=dash.log)
+        if not self.authenticated_user:
+            self.show_google_auth_dialog()
+            return
+
+        if self.engine and self.engine.running:
+            self.engine.stop()
+            self.engine = None
+            self.engine_starting = False
+            self._set_engine_ui(False)
+            return
+
+        if isinstance(self.engine, GestureEngine) and self.engine.is_alive():
+            return
+
+        mode = dash.engine_mode_var.get()
+        try:
+            if mode == "SIMULATION":
+                self.engine = GestureSimulation(callback=dash.log)
                 self.engine.start()
                 dash.status_dot.configure(text_color=COLORS["status_active"])
-                dash.status_text.configure(text="LINK_ACTIVE")
-                dash.launch_btn.configure(text="TERMINATE BIO-LINK", fg_color="#2A1A1A", 
-                                          text_color=COLORS["accent_secondary"], border_color=COLORS["accent_secondary"])
-            except Exception as e: messagebox.showerror("BIO_LINK_ERROR", str(e))
-        else:
-            self.engine.stop()
-            dash.status_dot.configure(text_color=COLORS["status_error"])
-            dash.status_text.configure(text="LINK_OFFLINE")
-            dash.launch_btn.configure(text="CONNECT BIO-LINK", fg_color=COLORS["accent_primary"], 
-                                      text_color=COLORS["sidebar"], border_color=COLORS["accent_primary"])
-            dash.cam_label.configure(image="", text="SENSOR_FEED_TERMINATED")
+                dash.status_text.configure(text="SIMULATION_ACTIVE")
+                self._set_engine_ui(True)
+            else:
+                self.engine = GestureEngine(
+                    camera_id=int(self.current_settings["camera_id"]),
+                    smoothing=self.current_settings["smoothing"],
+                    callback=self._queue_engine_log,
+                )
+                self.engine_starting = True
+                dash.status_dot.configure(text_color=COLORS["accent_secondary"])
+                dash.status_text.configure(text="CONNECTING_TO_CAMERA")
+                dash.launch_btn.configure(text="CONNECTING...", state="disabled")
+                dash.engine_mode_menu.configure(state="disabled")
+                self.engine.start()
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            self.engine = None
+            self.engine_starting = False
+            self._set_engine_ui(False)
+            messagebox.showerror("ENGINE_ERROR", str(error))
+
+    def simulate_gesture(self):
+        if isinstance(self.engine, GestureSimulation) and self.engine.running:
+            self.engine.simulate_gesture(self.pages["DashboardPage"].sim_gesture_var.get())
 
     def on_key_press(self, event):
         key = event.keysym.lower()
@@ -359,7 +704,7 @@ class MainWindow(ctk.CTk):
 
     def update_smoothing(self, val):
         self.current_settings["smoothing"] = int(val)
-        if self.engine: self.engine.smoothing = int(val)
+        if isinstance(self.engine, GestureEngine): self.engine.smoothing = int(val)
         self.save_to_file()
 
     def update_camera(self, val):
@@ -375,12 +720,69 @@ class MainWindow(ctk.CTk):
         self.save_to_file()
 
     def update_mapping_val(self, gesture, val):
-        if gesture not in self.mappings: self.mappings[gesture] = {"action": "press"}
-        act = self.pages["GesturesPage"].ui_elements[gesture]["action"].get()
-        self.mappings[gesture]["action"] = act
-        if act == "click": self.mappings[gesture]["button"] = val
-        elif act == "hotkey": self.mappings[gesture]["keys"] = [k.strip() for k in val.split(",")]
-        else: self.mappings[gesture]["key"] = val
+        elements = self.pages["GesturesPage"].ui_elements[gesture]
+        enabled_var = elements.get("enabled")
+        if enabled_var is not None and not enabled_var.get():
+            return
+        if gesture not in self.mappings:
+            self.mappings[gesture] = {"action": "press"}
+        act = elements["action"].get()
+        mapping = self.mappings[gesture]
+        mapping["action"] = act
+        if act in {"click", "drag"}:
+            mapping["button"] = val
+        elif act == "hotkey":
+            mapping["keys"] = [key.strip() for key in val.split(",") if key.strip()]
+        elif act == "scroll":
+            try:
+                mapping["amount"] = int(val)
+            except ValueError:
+                return
+        else:
+            mapping["key"] = val
+        self.save_to_file()
+
+    def update_mapping_action(self, gesture, action):
+        elements = self.pages["GesturesPage"].ui_elements[gesture]
+        enabled_var = elements.get("enabled")
+        if enabled_var is not None and not enabled_var.get():
+            return
+        mapping = self.mappings.setdefault(gesture, {})
+        mapping["action"] = action
+        if action in {"click", "drag"}:
+            mapping.setdefault("button", "left")
+        elif action == "hotkey":
+            mapping.setdefault("keys", [])
+        elif action == "scroll":
+            mapping.setdefault("amount", 100)
+        else:
+            mapping.setdefault("key", "")
+        value_var = self.pages["GesturesPage"].ui_elements[gesture]["value"]
+        value_var.set(self.pages["GesturesPage"].get_config_val(mapping))
+        self.save_to_file()
+
+    def set_mapping_enabled(self, gesture, enabled):
+        if not enabled:
+            self.mappings.pop(gesture, None)
+            self.save_to_file()
+            return
+
+        elements = self.pages["GesturesPage"].ui_elements[gesture]
+        action = elements["action"].get()
+        value = elements["value"].get()
+        mapping = {"action": action}
+        if action in {"click", "drag"}:
+            mapping["button"] = value or "left"
+        elif action == "hotkey":
+            mapping["keys"] = [key.strip() for key in value.split(",") if key.strip()]
+        elif action == "scroll":
+            try:
+                mapping["amount"] = int(value)
+            except ValueError:
+                mapping["amount"] = 100
+        else:
+            mapping["key"] = value or "space"
+        self.mappings[gesture] = mapping
         self.save_to_file()
 
     def save_mappings(self):
@@ -388,9 +790,12 @@ class MainWindow(ctk.CTk):
 
     def save_to_file(self):
         try:
-            with open(self.config_path, "w") as f:
-                json.dump({"settings": self.current_settings, "mappings": self.mappings}, f, indent=2)
-        except: pass
+            write_json_atomic(
+                self.config_path,
+                {"settings": self.current_settings, "mappings": self.mappings},
+            )
+        except (OSError, TypeError) as error:
+            messagebox.showerror("CONFIG_SAVE_ERROR", str(error))
 
     def on_closing(self):
         if self.engine: self.engine.stop()
