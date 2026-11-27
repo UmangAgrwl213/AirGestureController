@@ -79,6 +79,10 @@
             <div class="mb-4">
                 <h1 class="text-2xl font-bold tracking-tight">AirGesture</h1>
                 <p class="mono text-xs text-copperDark tracking-widest mt-1">BIO_INTELLIGENCE</p>
+                <p class="mono text-[10px] text-textMuted mt-4 truncate" title="{{ user.email }}">SIGNED IN: {{ user.email }}</p>
+                <form action="/auth/logout" method="post" class="mt-2">
+                    <button type="submit" class="text-xs font-semibold text-copperDark hover:text-textMain transition-colors">Sign out of Google</button>
+                </form>
             </div>
             <nav class="flex flex-col gap-3">
                 <button onclick="showTab('dashboard')" id="nav-dashboard" class="nav-link text-left px-5 py-4 rounded-2xl bg-white shadow-sm border border-borderSubtle font-semibold text-sm transition-all">Dashboard</button>
@@ -114,7 +118,7 @@
                 </div>
                 <div class="grid md:grid-cols-3 gap-4">
                     <div class="small-card p-5">
-                        <p class="text-gray-500 text-sm font-medium">Motion Stability</p>
+                        <p class="text-gray-500 text-sm font-medium">Motion Stability (Sample)</p>
                         <div class="mt-4 h-[100px] flex items-end justify-between gap-2 px-2">
                             <div class="w-full bg-[#E9DEC5] rounded-t-sm h-[45%]"></div>
                             <div class="w-full bg-[#E9DEC5] rounded-t-sm h-[62%]"></div>
@@ -126,16 +130,16 @@
                     <div class="small-card p-5 flex flex-col justify-between">
                         <p class="text-gray-500 text-sm font-medium">Response Latency</p>
                         <div>
-                            <h3 class="text-5xl font-bold text-textMain tracking-tight">12<span class="text-2xl text-textMuted">ms</span></h3>
-                            <p class="text-[#9B8D73] mt-2 text-xs font-medium">Ultra-low response delay</p>
+                            <h3 class="text-5xl font-bold text-textMain tracking-tight">N/A</h3>
+                            <p class="text-[#9B8D73] mt-2 text-xs font-medium">Latency is not measured</p>
                         </div>
                     </div>
                     <div class="small-card p-5">
                         <p class="text-gray-500 text-sm font-medium mb-4">Sensor Confidence</p>
                         <div class="relative w-[110px] h-[110px] mx-auto">
                             <div class="absolute inset-0 rounded-full border-[10px] border-[#EEE3C7]"></div>
-                            <div class="absolute inset-0 rounded-full border-[10px] border-[#D9B97A]" style="clip-path: inset(0 0 25% 0);"></div>
-                            <div class="absolute inset-0 flex items-center justify-center"><span class="text-2xl font-bold text-textMain">98%</span></div>
+                            <div class="absolute inset-2 rounded-full border border-dashed border-[#D9B97A]"></div>
+                            <div class="absolute inset-0 flex items-center justify-center"><span class="text-lg font-bold text-textMain">N/A</span></div>
                         </div>
                     </div>
                 </div>
@@ -250,7 +254,7 @@
                     </div>
                     <div class="mt-5 space-y-3 text-sm">
                         <div class="flex justify-between border-b border-borderSubtle/50 pb-2"><span class="text-gray-500">Last Detection</span><span id="last-gesture-name" class="font-semibold text-textMain">Waiting...</span></div>
-                        <div class="flex justify-between border-b border-borderSubtle/50 pb-2"><span class="text-gray-500">Confidence</span><span class="font-mono text-[#9B8D73] font-bold">99.2%</span></div>
+                        <div class="flex justify-between border-b border-borderSubtle/50 pb-2"><span class="text-gray-500">Confidence</span><span class="font-mono text-[#9B8D73] font-bold">Not measured</span></div>
                         <div class="flex justify-between items-center pt-1"><span class="text-gray-500">Status</span><span class="status px-3 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase">Active</span></div>
                     </div>
                 </div>
@@ -294,24 +298,59 @@
             renderGestures();
         }
         function renderGestures() {
-            const list = document.getElementById('gestures-list'); list.innerHTML = '';
+            const list = document.getElementById('gestures-list');
+            list.replaceChildren();
             Object.entries(currentConfig.mappings).forEach(([name, config], i) => {
-                const row = document.createElement('div'); row.className = "flex items-center gap-4 p-4 bg-[#FDFBF7] border border-[#E8DCC1] rounded-2xl hover:shadow-md transition-all group relative";
-                row.innerHTML = `
-                    <div class="w-8 h-8 rounded-full bg-white border border-[#E8DCC1] flex items-center justify-center shadow-sm"><span class="text-[10px] text-copperDark font-mono font-bold">${String(i+1)}</span></div>
-                    <span class="w-40 font-bold text-sm text-textMain uppercase tracking-tight truncate">${name.replace(/_/g, ' ')}</span>
-                    <select onchange="updateMapping('${name}', 'action', this.value)" class="bg-white border border-[#E8DCC1] text-xs font-semibold rounded-lg px-3 py-2 outline-none text-textMain focus:border-copper transition-colors">
-                        <option value="click" ${config.action === 'click' ? 'selected' : ''}>CLICK</option>
-                        <option value="hotkey" ${config.action === 'hotkey' ? 'selected' : ''}>HOTKEY</option>
-                        <option value="press" ${config.action === 'press' ? 'selected' : ''}>PRESS</option>
-                        <option value="scroll" ${config.action === 'scroll' ? 'selected' : ''}>SCROLL</option>
-                        <option value="drag" ${config.action === 'drag' ? 'selected' : ''}>DRAG</option>
-                    </select>
-                    <input type="text" value="${config.button || (config.keys ? config.keys.join(',') : config.key) || config.amount || ''}" onchange="updateMapping('${name}', 'value', this.value)" class="flex-1 bg-white border border-[#E8DCC1] text-sm font-mono rounded-lg px-4 py-2 outline-none text-textMain focus:border-copper transition-colors placeholder:text-gray-300" placeholder="Empty">
-                    <div class="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button onclick="startCapture('${name}')" class="capture-btn px-4 py-2 text-[10px] font-bold rounded-lg uppercase tracking-wider">Capture</button>
-                        <button onclick="deleteMapping('${name}')" class="px-3 py-2 bg-red-50 text-red-500 border border-red-100 rounded-lg hover:bg-red-500 hover:text-white transition-colors"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg></button>
-                    </div>`;
+                const row = document.createElement('div');
+                row.className = "flex items-center gap-4 p-4 bg-[#FDFBF7] border border-[#E8DCC1] rounded-2xl hover:shadow-md transition-all group relative";
+
+                const index = document.createElement('div');
+                index.className = "w-8 h-8 rounded-full bg-white border border-[#E8DCC1] flex items-center justify-center shadow-sm";
+                const indexText = document.createElement('span');
+                indexText.className = "text-[10px] text-copperDark font-mono font-bold";
+                indexText.textContent = String(i + 1);
+                index.appendChild(indexText);
+
+                const gestureName = document.createElement('span');
+                gestureName.className = "w-40 font-bold text-sm text-textMain uppercase tracking-tight truncate";
+                gestureName.textContent = name.replace(/_/g, ' ');
+
+                const actionSelect = document.createElement('select');
+                actionSelect.className = "bg-white border border-[#E8DCC1] text-xs font-semibold rounded-lg px-3 py-2 outline-none text-textMain focus:border-copper transition-colors";
+                const actions = [["click", "CLICK"], ["hotkey", "HOTKEY"], ["press", "PRESS"], ["scroll", "SCROLL"], ["drag", "DRAG"]];
+                actions.forEach(([value, label]) => {
+                    const option = document.createElement('option');
+                    option.value = value;
+                    option.textContent = label;
+                    actionSelect.appendChild(option);
+                });
+                actionSelect.value = actions.some(([value]) => value === config.action) ? config.action : "press";
+                actionSelect.addEventListener('change', () => updateMapping(name, 'action', actionSelect.value));
+
+                const valueInput = document.createElement('input');
+                valueInput.type = "text";
+                valueInput.className = "flex-1 bg-white border border-[#E8DCC1] text-sm font-mono rounded-lg px-4 py-2 outline-none text-textMain focus:border-copper transition-colors placeholder:text-gray-300";
+                valueInput.placeholder = "Empty";
+                if (config.action === "click" || config.action === "drag") valueInput.value = config.button || "left";
+                else if (config.action === "hotkey") valueInput.value = Array.isArray(config.keys) ? config.keys.join(',') : "";
+                else if (config.action === "scroll") valueInput.value = String(config.amount ?? 100);
+                else valueInput.value = config.key || "";
+                valueInput.addEventListener('change', () => updateMapping(name, 'value', valueInput.value));
+
+                const buttons = document.createElement('div');
+                buttons.className = "flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity";
+                const captureButton = document.createElement('button');
+                captureButton.type = "button";
+                captureButton.className = "capture-btn px-4 py-2 text-[10px] font-bold rounded-lg uppercase tracking-wider";
+                captureButton.textContent = "Capture";
+                captureButton.addEventListener('click', () => startCapture(name));
+                const deleteButton = document.createElement('button');
+                deleteButton.type = "button";
+                deleteButton.className = "px-3 py-2 bg-red-50 text-red-500 border border-red-100 rounded-lg hover:bg-red-500 hover:text-white transition-colors";
+                deleteButton.textContent = "Delete";
+                deleteButton.addEventListener('click', () => deleteMapping(name));
+                buttons.append(captureButton, deleteButton);
+                row.append(index, gestureName, actionSelect, valueInput, buttons);
                 list.appendChild(row);
             });
         }
@@ -329,10 +368,14 @@
                 const action = currentConfig.mappings[gesture].action;
                 if (action === 'click' || action === 'drag') currentConfig.mappings[gesture].button = value;
                 else if (action === 'hotkey') currentConfig.mappings[gesture].keys = value.split(',').map(k => k.trim());
-                else if (action === 'scroll') currentConfig.mappings[gesture].amount = parseInt(value);
+                else if (action === 'scroll') {
+                    const amount = Number.parseInt(value, 10);
+                    if (!Number.isInteger(amount)) return;
+                    currentConfig.mappings[gesture].amount = amount;
+                }
                 else if (action === 'press') currentConfig.mappings[gesture].key = value;
             }
-            saveConfig();
+            await saveConfig();
         }
         async function updateSetting(key, val) { 
             currentConfig.settings[key] = (key.includes('confidence')) ? parseFloat(val) : parseInt(val); 
@@ -345,24 +388,78 @@
         async function toggleEngine() {
             const btn = document.getElementById('toggle-btn'); const dot = document.getElementById('status-dot'); const statusTxt = document.getElementById('status-text'); const feed = document.getElementById('video-feed'); const placeholder = document.getElementById('feed-placeholder');
             const res = await fetch('/engine/toggle', { method: 'POST' }); const data = await res.json();
-            if (data.status === 'started') { isEngineRunning = true; btn.innerHTML = "Terminate Sensor"; btn.classList.add('stop-btn'); btn.classList.remove('primary-btn'); dot.className = "w-3 h-3 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]"; statusTxt.innerText = "Active"; feed.src = "/video_feed"; feed.classList.remove('hidden'); placeholder.classList.add('hidden'); addTimelineEvent("Bio-Link Established", "Connection secured to local hardware.", "#c8d3bb"); }
+            if (data.status === 'starting') { isEngineRunning = true; btn.innerHTML = "Cancel Connection"; btn.classList.add('stop-btn'); btn.classList.remove('primary-btn'); dot.className = "w-3 h-3 rounded-full bg-amber-400"; statusTxt.innerText = "Connecting"; addTimelineEvent("Sensor Starting", "Opening the configured camera.", "#D9B97A"); }
             else { isEngineRunning = false; btn.innerHTML = "Initialize Sensor"; btn.classList.remove('stop-btn'); btn.classList.add('primary-btn'); dot.className = "w-3 h-3 rounded-full bg-red-400"; statusTxt.innerText = "Offline"; feed.src = ""; feed.classList.add('hidden'); placeholder.classList.remove('hidden'); addTimelineEvent("Sensor Terminated", "Hardware link disconnected.", "#E63946"); }
         }
         function addTimelineEvent(title, desc, color="#D9B97A") {
             const container = document.getElementById('log-container'); const timeStr = new Date().toLocaleTimeString('en-US', {hour12:false});
-            const html = `<div class="flex gap-4 items-start animate-in fade-in slide-in-from-left duration-300"><div class="w-2.5 h-2.5 rounded-full mt-1.5 shadow-sm" style="background-color: ${color}"></div><div><p class="text-[10px] text-copperDark mono">${timeStr}</p><h4 class="font-bold text-sm text-textMain mt-0.5">${title}</h4><p class="text-textMuted text-xs mt-1 leading-relaxed">${desc}</p></div></div>`;
-            container.insertAdjacentHTML('afterbegin', html);
+            const event = document.createElement('div');
+            event.className = "flex gap-4 items-start animate-in fade-in slide-in-from-left duration-300";
+            const dot = document.createElement('div');
+            dot.className = "w-2.5 h-2.5 rounded-full mt-1.5 shadow-sm";
+            dot.style.backgroundColor = color;
+            const details = document.createElement('div');
+            const time = document.createElement('p');
+            time.className = "text-[10px] text-copperDark mono";
+            time.textContent = timeStr;
+            const heading = document.createElement('h4');
+            heading.className = "font-bold text-sm text-textMain mt-0.5";
+            heading.textContent = title;
+            const description = document.createElement('p');
+            description.className = "text-textMuted text-xs mt-1 leading-relaxed";
+            description.textContent = desc;
+            details.append(time, heading, description);
+            event.append(dot, details);
+            container.prepend(event);
         }
         function addLogEntry(handedness, gesture, action) {
             const container = document.getElementById('detailed-logs-list'); const timeStr = new Date().toLocaleTimeString('en-US', {hour12:false});
-            const html = `<div class="grid grid-cols-5 gap-4 px-8 py-3 bg-white border border-borderSubtle/50 rounded-2xl items-center animate-in fade-in slide-in-from-top duration-300"><span class="mono text-[10px] text-gray-400">${timeStr}</span><span class="text-[10px] font-bold ${handedness === 'Right' ? 'text-sage' : 'text-copperDark'} uppercase tracking-widest">${handedness}</span><span class="text-xs font-bold text-textMain">${gesture.replace(/_/g, ' ').toUpperCase()}</span><span class="mono text-[10px] text-green-600 font-bold">99.4%</span><span class="text-[10px] bg-bgMain px-2 py-1 rounded-lg border border-borderSubtle text-gray-500 mono truncate">${JSON.stringify(action)}</span></div>`;
-            container.insertAdjacentHTML('afterbegin', html);
+            const row = document.createElement('div');
+            row.className = "grid grid-cols-5 gap-4 px-8 py-3 bg-white border border-borderSubtle/50 rounded-2xl items-center animate-in fade-in slide-in-from-top duration-300";
+            const values = [
+                [timeStr, "mono text-[10px] text-gray-400"],
+                [handedness, `text-[10px] font-bold ${handedness === 'Right' ? 'text-sage' : 'text-copperDark'} uppercase tracking-widest`],
+                [gesture.replace(/_/g, ' ').toUpperCase(), "text-xs font-bold text-textMain"],
+                ["N/A", "mono text-[10px] text-gray-500 font-bold"],
+                [JSON.stringify(action), "text-[10px] bg-bgMain px-2 py-1 rounded-lg border border-borderSubtle text-gray-500 mono truncate"],
+            ];
+            values.forEach(([text, className]) => {
+                const cell = document.createElement('span');
+                cell.className = className;
+                cell.textContent = text;
+                row.appendChild(cell);
+            });
+            container.prepend(row);
         }
-        function clearLogs() { if(confirm("Permanently wipe session intelligence history?")) { document.getElementById('detailed-logs-list').innerHTML = ''; addTimelineEvent("History Wiped", "Session intelligence logs cleared.", "#E63946"); } }
+        function clearLogs() { if(confirm("Clear the displayed session history?")) { document.getElementById('detailed-logs-list').replaceChildren(); addTimelineEvent("History Cleared", "Displayed session history cleared.", "#E63946"); } }
         const evtSource = new EventSource("/events");
         evtSource.onmessage = (e) => {
             const msg = e.data;
-            if(msg.includes("TRIGGER:")) {
+            if (msg === "ENGINE_CONNECTED_TO_HARDWARE") {
+                isEngineRunning = true;
+                const btn = document.getElementById('toggle-btn');
+                btn.innerHTML = "Terminate Sensor";
+                document.getElementById('status-dot').className = "w-3 h-3 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]";
+                document.getElementById('status-text').innerText = "Active";
+                const feed = document.getElementById('video-feed');
+                feed.src = "/video_feed";
+                feed.classList.remove('hidden');
+                document.getElementById('feed-placeholder').classList.add('hidden');
+                addTimelineEvent("Bio-Link Established", "Connection secured to local hardware.", "#c8d3bb");
+            } else if (msg === "ENGINE_RESOURCES_RELEASED") {
+                isEngineRunning = false;
+                const btn = document.getElementById('toggle-btn');
+                btn.innerHTML = "Initialize Sensor";
+                btn.classList.remove('stop-btn');
+                btn.classList.add('primary-btn');
+                document.getElementById('status-dot').className = "w-3 h-3 rounded-full bg-red-400";
+                document.getElementById('status-text').innerText = "Offline";
+                const feed = document.getElementById('video-feed');
+                feed.src = "";
+                feed.classList.add('hidden');
+                document.getElementById('feed-placeholder').classList.remove('hidden');
+            } else if(msg.includes("TRIGGER:")) {
+                if (!currentConfig) return;
                 const gestureFull = msg.split(":")[1].trim().toLowerCase(); const parts = gestureFull.split('_'); const hand = parts.pop(); const gesture = parts.join('_'); const handedness = hand.charAt(0).toUpperCase() + hand.slice(1); const action = currentConfig.mappings[gestureFull] || {};
                 addTimelineEvent("Gesture Captured", `${handedness} hand recognized as ${gesture.replace(/_/g, ' ')}`, "#D9B97A");
                 addLogEntry(handedness, gesture, action);
@@ -372,7 +469,18 @@
         };
         function startCapture(gesture) { recordingFor = gesture; document.getElementById('record-ui').classList.remove('hidden'); document.getElementById('record-target').innerText = gesture.replace(/_/g, ' ').toUpperCase(); window.addEventListener('keydown', handleKeyCapture); }
         function stopCapture() { recordingFor = null; document.getElementById('record-ui').classList.add('hidden'); window.removeEventListener('keydown', handleKeyCapture); }
-        function handleKeyCapture(e) { e.preventDefault(); let key = e.key.toLowerCase(); const map = {"control": "ctrl", " ": "space", "escape": "esc", "arrowup": "up", "arrowdown": "down", "meta": "win"}; key = map[key] || key; updateMapping(recordingFor, 'action', 'press'); updateMapping(recordingFor, 'value', key); renderGestures(); stopCapture(); addTimelineEvent("Macro Bound", `Mapped ${key.toUpperCase()} to ${recordingFor.replace(/_/g, ' ')}`, "#c8d3bb"); }
+        async function handleKeyCapture(event) {
+            event.preventDefault();
+            const gesture = recordingFor;
+            const rawKey = event.key.toLowerCase();
+            const aliases = { control: 'ctrl', ' ': 'space', escape: 'esc', arrowup: 'up', arrowdown: 'down', arrowleft: 'left', arrowright: 'right', meta: 'win' };
+            const key = aliases[rawKey] || rawKey;
+            stopCapture();
+            currentConfig.mappings[gesture] = { action: 'press', key };
+            await saveConfig();
+            renderGestures();
+            addTimelineEvent("Macro Bound", `Mapped ${key.toUpperCase()} to ${gesture.replace(/_/g, ' ')}`, "#c8d3bb");
+        }
         fetchConfig();
 
         // Heartbeat logic to stop backend when tab closes
