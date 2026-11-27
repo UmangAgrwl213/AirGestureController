@@ -1,25 +1,28 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-This repository is a Python desktop-computer-vision project for hand-gesture control.
+This repository is a Python desktop-computer-vision project for hand-gesture control. The desktop dashboard is the primary interface; the FastAPI dashboard is optional.
 
-- `main.py`: primary runtime loop (camera capture, landmark processing, UI window).
-- `run.py`: compatibility launcher that selects a Python version supporting MediaPipe.
-- `gesture_engine.py`: gesture interpretation logic entry point.
+- `launcher.py`: compatibility launcher; starts the desktop app by default and the optional web dashboard with `--web`.
+- `ui.py`: desktop dashboard, simulation/live-camera controls, and configuration UI.
+- `server.py`: optional FastAPI web dashboard.
+- `main.py`: standalone camera and gesture-control loop.
 - `modules/`: reusable components:
   - `hand_tracking.py` for landmark detection.
   - `controller.py` for gesture-to-action behavior.
+  - `engine.py` for the live camera engine.
+  - `google_auth.py` for desktop Google sign-in.
+  - `simulation.py` for the camera-free preview.
 - `assets/`: static project assets (images, docs, or reference files).
 
-Keep new runtime logic in `modules/` and keep top-level scripts thin.
+Keep reusable runtime logic in `modules/` and keep top-level scripts thin.
 
 ## Build, Test, and Development Commands
 - Install dependencies: `pip install -r requirements.txt`
-- Run app directly: `python main.py`
-Use `run.py` when working across multiple local Python installations. It automatically:
-1. Detects and prioritizes the local `.venv/` (Python 3.10) if present.
-2. Checks for MediaPipe legacy compatibility (3.10/3.12).
-3. Propagates command-line arguments (e.g., camera index) to the app.
+- Start the desktop app: `python launcher.py`
+- Start the optional web dashboard: `python launcher.py --web`
+
+Configure Google OAuth desktop credentials and `GOOGLE_ALLOWED_EMAILS` before using the desktop app. The web dashboard additionally requires its web OAuth credentials and `SESSION_SECRET`; see `DESIGN.md`.
 
 ## Coding Style & Naming Conventions
 - Follow PEP 8 with 4-space indentation.
@@ -30,13 +33,9 @@ Use `run.py` when working across multiple local Python installations. It automat
 If you add formatting/lint tooling, prefer `black` and `ruff` and document any new commands here.
 
 ## Testing Guidelines
-There is currently no committed automated test suite. For new features:
+Automated tests live under `tests/` and use `unittest`:
 
-- Add tests under `tests/` using `pytest`.
-- Name files `test_<module>.py` and tests `test_<behavior>()`.
-- Prioritize unit tests for gesture classification thresholds and controller actions.
-
-Run tests with: `pytest -q`
+Run them with: `python -m unittest discover -s tests -v`
 
 For camera-dependent behavior, include manual verification steps in PR notes (device, OS, camera index used).
 

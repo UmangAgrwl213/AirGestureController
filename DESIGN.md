@@ -26,10 +26,10 @@ The application moves away from generic consumer GUI patterns toward a high-dens
   - Build Presets (Quick-apply standard actions)
 - **Hot-Reloading**: Changes in the Matrix are written to `config.json` and immediately detected by the Engine's polling loop.
 
-### C. The Compatibility Launcher (`run.py`)
-- **Environment Management**: Detects Python 3.13 incompatibility.
-- **Venv Hijacking**: If a local `.venv` exists, it re-executes the application using the venv's python executable, abstracting the environment setup for the user.
-- **Arg Passing**: Forwards camera indices and flags to the internal engine.
+### C. The Compatibility Launcher (`launcher.py`)
+- **Environment Check**: Verifies the MediaPipe legacy `solutions` API is importable.
+- **Fallback**: Searches for Python 3.11 and then 3.10 when the selected interpreter is incompatible.
+- **Interface Selection**: Starts the desktop UI by default or the optional web dashboard with `--web`.
 
 ### D. The Integrated Terminal
 - **Purpose**: Real-time observability.
@@ -53,3 +53,57 @@ The application moves away from generic consumer GUI patterns toward a high-dens
 - **Icons**: Use **Lucide-React** or **Heroicons** SVG paths.
 - **Buttons**: Square corners (0-4px radius) for a rugged feel.
 - **Feed Overlay**: Add a scan-line effect or minimal crosshair over the live camera feed.
+
+## 5. Desktop Application (Primary)
+The desktop application is the primary interface. Launch it with
+`python launcher.py` (or `python ui.py` directly). Configure a Google OAuth
+client of type **Desktop app** and the allowed account, then start the app:
+
+```powershell
+$env:GOOGLE_DESKTOP_CLIENT_ID = "<desktop-client-id>"
+$env:GOOGLE_DESKTOP_CLIENT_SECRET = "<desktop-client-secret>"
+$env:GOOGLE_ALLOWED_EMAILS = "<your-google-email>"
+python ui.py
+```
+
+Select **SIGN IN WITH GOOGLE** to authenticate in the system browser; the app
+returns through a temporary local callback. The desktop uses an explicit email
+allowlist. After sign-in, choose **SIMULATION** for a camera-free preview or
+**LIVE CAMERA** to run hand tracking and mapped system actions. The optional
+web dashboard can be launched with `python launcher.py --web`.
+
+The simulation feed animates without opening a camera or sending mouse or
+keyboard input. Choose a gesture and select **EMULATE GESTURE** to preview the
+gesture state and its analytics log entry.
+
+## 6. Optional Docker Web Dashboard
+Build the browser dashboard image with `docker build -f dockerfile -t air-gesture-controller .`
+and run it with a configured Google OAuth client. The image pins the Debian
+base digest and Python dependencies. A fresh system package layer resolves
+packages from current Debian Bookworm repositories so it can pick up security
+updates.
+
+```powershell
+docker run --rm -p 8000:8000 `
+  -e SESSION_SECRET="<long-random-secret>" `
+  -e SESSION_COOKIE_SECURE=false `
+  -e GOOGLE_CLIENT_ID="<google-client-id>" `
+  -e GOOGLE_CLIENT_SECRET="<google-client-secret>" `
+  -e GOOGLE_ALLOWED_EMAILS="<your-google-email>" `
+  -e GOOGLE_REDIRECT_URI="http://localhost:8000/auth/callback" `
+  air-gesture-controller
+```
+
+Register the redirect URI in the Google OAuth client settings, set
+`GOOGLE_ALLOWED_EMAILS` to the exact permitted address or comma-separated
+addresses, then open `http://localhost:8000`. The app redirects directly to
+Google sign-in; there is no local username/password page. `SESSION_SECRET` must
+be at least 32 characters. `SESSION_COOKIE_SECURE` defaults to `true`; set it
+to `false` only for local HTTP development, and use HTTPS in deployment.
+The container runs a virtual X display and does not control the host desktop.
+Camera access is not available unless a camera device is explicitly passed
+through to the container. Store OAuth credentials and the session secret in
+environment variables or a deployment secret manager; do not commit them.
+Use a separate Google OAuth client of type **Web application** for the optional
+web dashboard; its client ID, secret, and callback URI are distinct from the
+desktop client's configuration.

@@ -11,3 +11,4 @@ build/
 *.spec
 .idea/
 .vscode/
+airgesture-auth.log

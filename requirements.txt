@@ -1,5 +1,13 @@
-opencv-python
+opencv-contrib-python==4.10.0.84
 mediapipe==0.10.9
-pyautogui
-numpy
-customtkinter
+pyautogui==0.9.54
+numpy==1.26.4
+customtkinter==5.2.2
+fastapi==0.115.6
+uvicorn==0.34.0
+jinja2==3.1.6
+authlib==1.4.1
+itsdangerous==2.2.0
+httpx==0.27.2
+google-auth==2.37.0
+google-auth-oauthlib==1.2.2

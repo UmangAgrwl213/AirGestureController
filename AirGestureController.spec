@@ -5,7 +5,7 @@ import mediapipe
 mediapipe_path = os.path.dirname(mediapipe.__file__)
 
 a = Analysis(
-    ['app.py'],
+    ['ui.py'],
     pathex=[],
     binaries=[],
     datas=[

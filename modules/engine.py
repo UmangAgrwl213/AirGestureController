@@ -1,9 +1,9 @@
 import cv2
 import threading
 import time
-import numpy as np
 from modules.hand_tracking import HandDetector
 from modules.controller import SystemController
+
 
 class GestureEngine(threading.Thread):
     def __init__(self, camera_id=0, smoothing=7, callback=None):
@@ -13,10 +13,25 @@ class GestureEngine(threading.Thread):
         self.callback = callback # Function to send status updates to UI
         self.running = False
         self.current_frame = None
+        self._stop_event = threading.Event()
         
         # Initialize modules
         self.detector = HandDetector(detection_con=0.8, track_con=0.8)
         self.controller = SystemController(smoothing=self.smoothing)
+        self.hand_controllers = {"Right": self.controller}
+        self.frame_width = 640
+        self.frame_height = 480
+
+    def controller_for_hand(self, handedness):
+        controller = self.hand_controllers.get(handedness)
+        if controller is None:
+            controller = SystemController(
+                frame_width=self.frame_width,
+                frame_height=self.frame_height,
+                smoothing=self.smoothing,
+            )
+            self.hand_controllers[handedness] = controller
+        return controller
         
     def run(self):
         try:
@@ -25,28 +40,35 @@ class GestureEngine(threading.Thread):
                 if self.callback: self.callback(f"ERROR: Could not open camera {self.camera_id}")
                 return
 
+            if self._stop_event.is_set():
+                return
+
             self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
             self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
             
             w_cam = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             h_cam = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            self.frame_width = w_cam
+            self.frame_height = h_cam
             
             # Re-initialize controller with correct resolution
             self.controller = SystemController(frame_width=w_cam, frame_height=h_cam, smoothing=self.smoothing)
+            self.hand_controllers = {"Right": self.controller}
+            if self._stop_event.is_set():
+                return
             self.running = True
             
             if self.callback: self.callback("ENGINE_CONNECTED_TO_HARDWARE")
 
-            while self.running:
+            while not self._stop_event.is_set():
                 # Hot-reload config
                 prev_con = (self.controller.detection_con, self.controller.track_con)
-                self.controller.load_config()
+                for controller in tuple(self.hand_controllers.values()):
+                    controller.load_config()
                 
                 # If confidence settings changed, update detector
                 if prev_con != (self.controller.detection_con, self.controller.track_con):
                     self.detector.update_config(self.controller.detection_con, self.controller.track_con)
-                
-                self.controller.smoothing = self.smoothing
 
                 success, img = self.cap.read()
                 if not success:
@@ -83,6 +105,7 @@ class GestureEngine(threading.Thread):
                 cv2.line(img, (cx_mid, cy_mid + gap), (cx_mid, cy_mid + 15), color_hud, 1)
 
                 # 4. Process Multiple Hands
+                seen_hands = set()
                 if self.detector.results.multi_hand_landmarks:
                     num_hands = len(self.detector.results.multi_hand_landmarks)
                     
@@ -92,23 +115,24 @@ class GestureEngine(threading.Thread):
                         fingers = self.detector.fingers_up(lm_list)
                         
                         if lm_list:
+                            seen_hands.add(handedness)
+                            gesture_controller = self.controller_for_hand(handedness)
                             # 4.1. Mouse Control (Strictly Right hand only)
                             if handedness == "Right":
                                 try:
-                                    self.controller.move_mouse(lm_list[8][1], lm_list[8][2])
+                                    gesture_controller.move_mouse(lm_list[8][1], lm_list[8][2])
                                 except Exception as e:
                                     if self.callback: self.callback(f"MOUSE_ERROR: {str(e)[:30]}")
 
                             # 4.2. Process Gestures for this hand
                             try:
-                                # Determine if pinching for shape signature
-                                x0, y0 = lm_list[0][3], lm_list[0][4]
-                                x9, y9 = lm_list[9][3], lm_list[9][4]
-                                hand_scale = np.hypot(x9 - x0, y9 - y0)
-                                is_pinching = np.hypot(lm_list[8][3] - lm_list[4][3], lm_list[8][4] - lm_list[4][4]) < (hand_scale * 0.15)
-                                
-                                current_shape = self.detector.get_signature_shape(fingers, is_pinching)
-                                gesture = self.controller.process_gestures(lm_list, fingers, handedness, current_shape)
+                                pinch_shape = self.detector.get_pinch_shape(lm_list)
+                                current_shape = self.detector.get_signature_shape(
+                                    fingers, pinch_shape
+                                )
+                                gesture = gesture_controller.process_gestures(
+                                    lm_list, fingers, handedness, current_shape
+                                )
                                 if gesture and self.callback:
                                     self.callback(f"TRIGGER: {gesture.upper()}")
                             except Exception as e:
@@ -123,9 +147,9 @@ class GestureEngine(threading.Thread):
                             cv2.circle(img, (x8, y8), 8, (255, 255, 255), -1)
                             cv2.putText(img, handedness[0], (x8 - 5, y8 + 5), 
                                         cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 1)
-
-                self.current_frame = img
-                time.sleep(0.01)
+                for handedness, controller in tuple(self.hand_controllers.items()):
+                    if handedness not in seen_hands:
+                        controller.process_gestures([], [], handedness)
 
                 self.current_frame = img
                 time.sleep(0.01)
@@ -135,11 +159,17 @@ class GestureEngine(threading.Thread):
         finally:
             if hasattr(self, 'cap') and self.cap.isOpened():
                 self.cap.release()
+            for controller in tuple(self.hand_controllers.values()):
+                controller.release_drag()
+            self.detector.close()
             self.running = False
             if self.callback: self.callback("ENGINE_RESOURCES_RELEASED")
 
     def stop(self):
+        self._stop_event.set()
         self.running = False
+        for controller in tuple(self.hand_controllers.values()):
+            controller.release_drag()
         if hasattr(self, 'cap'):
             self.cap.release()
 
